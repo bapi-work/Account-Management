@@ -1,0 +1,30 @@
+# Nginx Proxy Manager, for servers that do not run it yet. See docs/production.md.
+name: nginx-proxy-manager
+services:
+  npm:
+    image: jc21/nginx-proxy-manager:${NPM_VERSION:-2}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      # Admin page: this server only. Reach it through an SSH tunnel.
+      - "127.0.0.1:81:81"
+    volumes:
+      - npm_data:/data
+      - npm_letsencrypt:/etc/letsencrypt
+    networks:
+      - proxy
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+volumes:
+  npm_data:
+  npm_letsencrypt:
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-proxy}

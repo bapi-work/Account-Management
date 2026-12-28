@@ -1,0 +1,10 @@
+Service,Month,Item,Quantity,Unit,Cost,Currency
+AWS,2026-11,EC2 Elastic Compute Cloud,1460,Hrs,280.32,USD
+AWS,2026-11,Simple Storage Service,5200,GB,119.60,USD
+AWS,2026-11,Relational Database Service,730,Hrs,211.70,USD
+AWS,2026-11,Data Transfer,900,GB,81.00,USD
+Microsoft 365,2026-11,Microsoft 365 E3,40,licences,1440.00,USD
+Microsoft 365,2026-11,Microsoft 365 Business Basic,25,licences,150.00,USD
+Azure,2026-11,Virtual Machines,1200,Hours,300.00,USD
+Azure,2026-11,Storage,3000,GB,60.00,USD
+Azure,2026-11,SQL Database,730,Hours,292.00,USD

@@ -1,0 +1,41 @@
+# Production settings for running behind Nginx Proxy Manager.
+# Used together with docker-compose.yml; see docs/production.md.
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: "5"
+
+services:
+  app:
+    <<: *logging
+    # No port on the host: the proxy is the only way in.
+    ports: !reset []
+    environment:
+      PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL to the https address in .env}
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      # A name of its own, because other projects on the proxy network may also have a "db".
+      DATABASE_URL: postgresql://accounts:${POSTGRES_PASSWORD}@account-management-db:5432/accounts
+    networks:
+      backend:
+      proxy:
+        aliases:
+          - account-management
+
+  db:
+    <<: *logging
+    mem_limit: 1g
+    networks:
+      backend:
+        aliases:
+          - account-management-db
+
+networks:
+  # Database traffic only, with no route to the internet or the proxy.
+  backend:
+    internal: true
+  # Shared with Nginx Proxy Manager. The app also sends email through it.
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:-proxy}
