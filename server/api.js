@@ -21,6 +21,7 @@ const MAX_MB = 15;
 const text = (max = 200) => z.string().trim().max(max);
 const need = (name, max = 200) => text(max).min(1, `Enter ${name}.`);
 const emptyNull = s => z.preprocess(v => v === '' || v === undefined ? null : v, s.nullable());
+const country = emptyNull(z.string().regex(/^[A-Z]{2}$/, 'Choose a country from the list.'));
 const isDate = z.iso.date('Enter a valid date.');
 const num = z.coerce.number('Enter a number.').refine(n => Math.abs(n) < 1e11, 'This number is too large.');
 const currency = z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Use a three-letter currency code, such as USD.');
@@ -98,21 +99,21 @@ api.use(auth.signedIn);
 
 // Services
 const Service = z.object({
-  name: need('a name'), vendor: text(), category: text(), account_ref: text(), owner: text(), currency,
+  name: need('a name'), vendor: text(), category: text(), account_ref: text(), owner: text(), country, currency,
   monthly_budget: emptyNull(num.pipe(z.number().min(0, 'Enter zero or more.'))), renewal_date: emptyNull(isDate),
   keywords: z.array(text(80).min(2, 'Use at least 2 characters.')).max(30), notes: text(2000), active: z.boolean(),
 });
-const serviceParams = b => [b.name, b.vendor, b.category, b.account_ref, b.owner, b.currency, b.monthly_budget, b.renewal_date, b.keywords, b.notes, b.active];
+const serviceParams = b => [b.name, b.vendor, b.category, b.account_ref, b.owner, b.currency, b.monthly_budget, b.renewal_date, b.keywords, b.notes, b.active, b.country];
 api.get('/services', async (_req, res) => res.json(await q('SELECT * FROM services ORDER BY active DESC, lower(name)')));
 api.post('/services', can('services'), async (req, res) => {
   const b = parse(Service, req.body);
-  const s = await one('INSERT INTO services (name, vendor, category, account_ref, owner, currency, monthly_budget, renewal_date, keywords, notes, active) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *', serviceParams(b));
+  const s = await one('INSERT INTO services (name, vendor, category, account_ref, owner, currency, monthly_budget, renewal_date, keywords, notes, active, country) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *', serviceParams(b));
   await audit(req.user, 'Added service', s.name);
   res.status(201).json(s);
 });
 api.put('/services/:id', can('services'), async (req, res) => {
   const b = parse(Service, req.body);
-  const s = found(await one('UPDATE services SET name=$1, vendor=$2, category=$3, account_ref=$4, owner=$5, currency=$6, monthly_budget=$7, renewal_date=$8, keywords=$9, notes=$10, active=$11 WHERE id=$12 RETURNING *', [...serviceParams(b), id(req.params.id)]));
+  const s = found(await one('UPDATE services SET name=$1, vendor=$2, category=$3, account_ref=$4, owner=$5, currency=$6, monthly_budget=$7, renewal_date=$8, keywords=$9, notes=$10, active=$11, country=$12 WHERE id=$13 RETURNING *', [...serviceParams(b), id(req.params.id)]));
   await inv.reverifyPending([s.id]);
   await audit(req.user, 'Edited service', s.name);
   res.json(s);
@@ -207,7 +208,8 @@ const Invoice = z.object({
 
 api.get('/invoices', async (req, res) => {
   const f = parse(z.object({ service: emptyNull(z.coerce.number().int()), status: emptyNull(z.enum(['pending', 'approved', 'rejected', 'unpaid'])), check: emptyNull(z.enum(['verified', 'discrepancy', 'unverified'])), q: emptyNull(text(100)) }), req.query);
-  res.json(await q(`SELECT ${inv.COLUMNS}, s.name AS service FROM invoices i LEFT JOIN services s ON s.id = i.service_id
+  res.json(await q(`SELECT ${inv.COLUMNS}, s.name AS service,
+      (SELECT left(string_agg(c->>'detail', ' '), 400) FROM jsonb_array_elements(i.verification->'checks') c WHERE c->>'status' = 'fail') AS problems FROM invoices i LEFT JOIN services s ON s.id = i.service_id
     WHERE ($1::int IS NULL OR i.service_id = $1) AND ($2::text IS NULL OR i.status = $2 OR ($2 = 'unpaid' AND i.status = 'approved' AND i.paid_on IS NULL))
       AND ($3::text IS NULL OR i.check_status = $3) AND ($4::text IS NULL OR strpos(lower(coalesce(i.invoice_number,'') || ' ' || i.filename), lower($4)) > 0)
     ORDER BY coalesce(i.invoice_date, i.created_at::date) DESC, i.id DESC LIMIT 1000`, [f.service, f.status, f.check, f.q]));
@@ -219,7 +221,7 @@ api.post('/invoices', can('invoices'), upload, async (req, res) => {
   const dup = await one('SELECT id FROM invoices WHERE sha256 = $1', [sha256]);
   if (dup) throw new HttpError(409, 'This file has already been imported.', { id: dup.id });
   const g = await getSetting('general');
-  const fields = await parseInWorker('invoice', f.data, f.kind, { ...g, services: await q('SELECT id, name, keywords FROM services WHERE active ORDER BY id') });
+  const fields = await parseInWorker('invoice', f.data, f.kind, { ...g, services: await q('SELECT id, name, keywords, country, currency FROM services WHERE active ORDER BY id') });
   const newId = await inv.createInvoice({ ...f, mime: MIME[f.kind], sha256 }, fields, req.user);
   const v = await inv.reverify(newId);
   await audit(req.user, 'Imported invoice', f.filename, v.result.status);
@@ -227,9 +229,9 @@ api.post('/invoices', can('invoices'), upload, async (req, res) => {
   res.status(201).json({ id: newId, filename: f.filename, invoice_number: fields.invoice_number, service: v.service?.name ?? null, total: fields.total, currency: fields.currency, check_status: v.result.status, missing: fields.missing });
 });
 api.get('/invoices/:id', async (req, res) => {
-  const i = found(await one(`SELECT ${inv.COLUMNS}, i.verification, i.extraction, s.name AS service, r.name AS reviewed_by, u.name AS uploaded_by,
+  const i = found(await one(`SELECT ${inv.COLUMNS}, i.verification, i.extraction, s.name AS service, r.name AS reviewed_by, u.name AS uploaded_by, p.name AS verified_by, i.verified_note,
     (SELECT count(*) FROM usage_records x WHERE x.invoice_id = i.id) AS usage_saved
-    FROM invoices i LEFT JOIN services s ON s.id = i.service_id LEFT JOIN users r ON r.id = i.reviewed_by LEFT JOIN users u ON u.id = i.uploaded_by WHERE i.id = $1`, [id(req.params.id)]));
+    FROM invoices i LEFT JOIN services s ON s.id = i.service_id LEFT JOIN users r ON r.id = i.reviewed_by LEFT JOIN users u ON u.id = i.uploaded_by LEFT JOIN users p ON p.id = i.verified_by WHERE i.id = $1`, [id(req.params.id)]));
   res.json({ ...i, lines: await inv.getLines(i.id) });
 });
 api.get('/invoices/:id/file', async (req, res) => {
@@ -257,6 +259,28 @@ api.post('/invoices/service', can('invoices'), async (req, res) => {
   await audit(req.user, service ? 'Assigned service' : 'Cleared service', service ? service.name : `${ids.length} invoices`, before.map(i => i.invoice_number ?? i.filename).join(', '));
   res.json({ updated: ids.length });
 });
+const Items = z.array(z.object({ id: z.number().int().min(1).max(2147483647), revision: z.number().int().min(0).max(2147483647) })).min(1, 'Select at least one invoice.').max(1000)
+  .transform(l => [...new Map(l.map(i => [i.id, i])).values()]);
+const count = l => `${l.length} ${l.length === 1 ? 'invoice' : 'invoices'}`;
+const numbers = l => l.map(i => i.invoice_number ?? i.filename).join(', ');
+api.post('/invoices/approve', can('approve'), async (req, res) => {
+  const b = parse(z.object({ items: Items, note: text(1000) }), req.body);
+  const done = await inv.approve(b.items, b.note, req.user);
+  await audit(req.user, 'Approved invoices', count(done), numbers(done) + (b.note && `. Note: ${b.note}`));
+  res.json({ updated: done.length });
+});
+api.post('/invoices/verify', can('approve'), async (req, res) => {
+  const b = parse(z.object({ items: Items, verified: z.boolean(), note: text(1000).default('') }), req.body);
+  const done = await inv.setVerified(b.items, b.verified, b.note, req.user);
+  await audit(req.user, b.verified ? 'Verified invoices by hand' : 'Removed verification', count(done), numbers(done) + (b.note && `. Note: ${b.note}`));
+  res.json({ updated: done.length });
+});
+api.post('/invoices/delete', can('approve'), async (req, res) => {
+  const b = parse(z.object({ items: Items }), req.body);
+  const done = await inv.deleteInvoices(b.items, auth.ROLES[req.user.role].can.includes('admin'));
+  await audit(req.user, 'Deleted invoices', count(done), done.map(i => `${i.invoice_number ?? i.filename} (${i.status})`).join(', '));
+  res.json({ deleted: done.length });
+});
 // The invoice totals stay as billed, so the checks show any gap the deletion leaves.
 api.post('/invoices/:id/lines/delete', can('invoices'), async (req, res) => {
   const b = parse(z.object({ ids: z.array(z.number().int().min(1).max(2147483647)).min(1, 'Select at least one item.').max(2000) }), req.body), iid = id(req.params.id);
@@ -271,7 +295,7 @@ api.post('/invoices/:id/decision', can('approve'), async (req, res) => {
   const b = parse(z.object({ decision: z.enum(['approved', 'rejected', 'pending']), note: text(1000), revision: z.number().int().optional() }), req.body), iid = id(req.params.id);
   if (b.decision !== 'pending' && b.revision === undefined) throw new HttpError(400, 'Reload the page and try again.');
   const fresh = b.decision === 'pending' ? null : await inv.reverify(iid); // decide on current usage, not an old check
-  if (b.decision === 'approved' && fresh?.result.status === 'discrepancy' && !b.note) throw new HttpError(400, 'This invoice has discrepancies. Add a note explaining why it is being approved.');
+  if (b.decision === 'approved' && fresh?.status === 'discrepancy' && !b.note) throw new HttpError(400, 'This invoice has discrepancies. Add a note explaining why it is being approved.');
   if (b.decision === 'rejected' && !b.note) throw new HttpError(400, 'Add a note explaining why it is being rejected.');
   const i = b.decision === 'pending'
     ? await one(`UPDATE invoices SET status='pending', review_note='', reviewed_by=NULL, reviewed_at=NULL, paid_on=NULL WHERE id=$1 AND status<>'pending' RETURNING *`, [iid])
@@ -300,13 +324,6 @@ api.post('/invoices/:id/usage', can('usage'), async (req, res) => {
   await audit(req.user, 'Saved invoice lines as usage', i.invoice_number ?? i.filename, `${saved.length} records`);
   res.json({ saved: saved.length, skipped: lines.length - saved.length });
 });
-api.delete('/invoices/:id', can('approve'), async (req, res) => {
-  const i = await one(`DELETE FROM invoices WHERE id = $1 AND status <> 'approved' RETURNING filename, invoice_number, service_id`, [id(req.params.id)]);
-  if (!i) throw new HttpError(409, 'Approved invoices cannot be deleted. Reopen it first.');
-  if (i.service_id) await inv.reverifyPending([i.service_id]);
-  await audit(req.user, 'Deleted invoice', i.invoice_number ?? i.filename);
-  res.json({ ok: true });
-});
 
 // Dashboard: amounts before tax, one currency at a time
 api.get('/dashboard', async (req, res) => {
@@ -330,7 +347,7 @@ api.get('/dashboard', async (req, res) => {
 const cell = v => { let s = v === null || v === undefined ? '' : String(v); if (typeof v === 'string' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`; return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s; };
 api.get('/export/:what', async (req, res) => {
   const sql = {
-    invoices: `SELECT s.name AS service, i.invoice_number, i.invoice_date, i.due_date, i.period_start, i.period_end, i.currency, i.net AS before_tax, i.tax, i.total, i.check_status AS verification, i.status, i.paid_on, i.review_note, i.filename FROM invoices i LEFT JOIN services s ON s.id = i.service_id ORDER BY i.invoice_date DESC NULLS LAST, i.id DESC`,
+    invoices: `SELECT s.name AS service, i.invoice_number, i.invoice_date, i.due_date, i.period_start, i.period_end, i.currency, i.net AS before_tax, i.tax, i.total, i.check_status AS verification, i.verified_at IS NOT NULL AS verified_by_hand, i.verified_note, i.status, i.paid_on, i.review_note, i.filename FROM invoices i LEFT JOIN services s ON s.id = i.service_id ORDER BY i.invoice_date DESC NULLS LAST, i.id DESC`,
     usage: `SELECT s.name AS service, to_char(u.month, 'YYYY-MM') AS month, u.item, u.quantity, u.unit, u.amount, u.currency, u.source FROM usage_records u JOIN services s ON s.id = u.service_id ORDER BY u.month DESC, s.name, u.item`,
   }[req.params.what];
   if (!sql) throw new HttpError(404, 'Not found.');
@@ -424,7 +441,7 @@ api.post('/settings/smtp/test', async (req, res) => {
   res.json({ ok: true });
 });
 api.put('/settings/general', async (req, res) => {
-  const b = parse(z.object({ baseCurrency: currency, dateOrder: z.enum(['DMY', 'MDY']), tolerancePct: num.pipe(z.number().min(0).max(50)), renewalDays: z.coerce.number().int().min(1).max(365), recipients: z.array(email).max(20), notifyDiscrepancy: z.boolean(), notifyBudget: z.boolean(), notifyRenewal: z.boolean() }), req.body);
+  const b = parse(z.object({ country, baseCurrency: currency, dateOrder: z.enum(['DMY', 'MDY']), tolerancePct: num.pipe(z.number().min(0).max(50)), renewalDays: z.coerce.number().int().min(1).max(365), recipients: z.array(email).max(20), notifyDiscrepancy: z.boolean(), notifyBudget: z.boolean(), notifyRenewal: z.boolean() }), req.body);
   await setSetting('general', b);
   await inv.reverifyPending();
   await audit(req.user, 'Changed general settings');

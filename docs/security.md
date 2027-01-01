@@ -46,7 +46,7 @@ Two improvements were also made: sign-ins and failed sign-ins now record the net
 |---|---|
 | **No two-step sign-in**, and passwords only need 10 characters | Limit access to office or VPN addresses in Nginx Proxy Manager, and use a password manager |
 | Sign-in attempts are limited per address, not per account, so many addresses could be used to guess one password. A per-account limit would let anyone lock out an administrator | Same as above. Watch for failures in the activity log |
-| One person can work alone: Finance users can approve invoices they imported, and Contributors can enter both an invoice and the usage it is checked against | Have a second person approve. The activity log shows who did what, but not the old values of edited records |
+| One person can work alone: Finance users can verify and approve invoices they imported, even with a discrepancy if they add a note, and Contributors can enter both an invoice and the usage it is checked against | Have a second person approve. The activity log shows who did what, but not the old values of edited records |
 | Administrators can point the email settings at any server, including internal ones | Give the Admin role only to trusted people |
 | Files and data are not encrypted on disk | Use an encrypted server disk, and encrypt backups |
 | The official PostgreSQL image has scan findings: 13 in system packages, and 66 (1 critical) in `gosu`, a small tool used only as the container starts | The database cannot be reached from the network. Update the image monthly |

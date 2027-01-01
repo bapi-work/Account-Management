@@ -83,6 +83,8 @@ th:last-child, td:last-child { padding-right: 18px; }
 td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 td.nowrap { white-space: nowrap; }
 td.pick { width: 1%; } td.pick input, th input { display: block; margin: 3px 0; }
+td .pill + .sub { padding-left: 2px; }
+.pick-list { max-height: 40vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
 td.actions { text-align: right; white-space: nowrap; }
 td.actions button + button { margin-left: 14px; }
 td .sub { color: var(--ink-2); font-size: 13px; }

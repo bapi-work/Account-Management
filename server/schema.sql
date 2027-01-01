@@ -73,6 +73,12 @@ CREATE INDEX IF NOT EXISTS invoices_service_month ON invoices (service_id, month
 -- Goes up with every edit, so an approval applies only to what the approver saw.
 ALTER TABLE invoices ADD COLUMN IF NOT EXISTS revision int NOT NULL DEFAULT 0;
 
+-- Set when a person verifies an invoice that the checks could not, or found a discrepancy in.
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS verified_at timestamptz;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS verified_by int REFERENCES users ON DELETE SET NULL;
+ALTER TABLE invoices ADD COLUMN IF NOT EXISTS verified_note text NOT NULL DEFAULT '';
+ALTER TABLE services ADD COLUMN IF NOT EXISTS country char(2);
+
 CREATE TABLE IF NOT EXISTS invoice_lines (
   id serial PRIMARY KEY,
   invoice_id int NOT NULL REFERENCES invoices ON DELETE CASCADE,

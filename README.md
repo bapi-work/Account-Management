@@ -13,11 +13,12 @@ Open http://localhost:3100 and sign in with `ADMIN_EMAIL` and `ADMIN_PASSWORD` f
 
 ## How it works
 
-1. **Services**: list what you pay for, with a budget, renewal date and the words that identify its invoices. AWS, Azure and Microsoft 365 are already there.
+1. **Services**: list what you pay for, with a country, currency, budget, renewal date and the words that identify its invoices. AWS, Azure and Microsoft 365 are already there.
 2. **Usage**: enter usage by hand, or import an Excel or CSV export. This is the evidence invoices are checked against.
 3. **Invoices**: import PDF (including scans), Word, Excel or CSV files. The app reads the details and line items and runs the checks.
 4. **Assign services**: on the Invoices page, tick the invoices, choose a service and press **Assign service**. Approved and rejected invoices must be reopened first.
-5. **Review**: correct anything misread, tick any line items that don't belong and delete them, then approve or reject. Approving an invoice with discrepancies needs a note.
+5. **Verify**: once you have checked an invoice yourself, tick it and press **Verify**. This works before or after approval, for invoices shown as **Not verified** or **Discrepancy**; a discrepancy needs a note. The invoice then shows who verified it and when. Editing it, or a later check that finds a new problem, removes this.
+6. **Review**: correct anything misread, tick any line items that don't belong and delete them, then approve or reject. To approve several at once, tick them on the Invoices page and press **Approve**. Approving an invoice with discrepancies needs a note. **Delete** removes the ticked invoices for good; only an Admin can delete approved ones.
 
 Try it with the made-up files in `samples/`: import `sample-usage.csv` on the Usage page, then the three invoices. The Azure one has a deliberate mismatch.
 
@@ -43,7 +44,7 @@ A heading row with **Item**, plus **Quantity**, **Cost**, or both. Optional: **S
 |---|:-:|:-:|:-:|:-:|
 | View and export | ✓ | ✓ | ✓ | ✓ |
 | Record usage, import and edit invoices | ✓ | ✓ | ✓ | |
-| Manage services; approve, reject, delete, mark paid | ✓ | ✓ | | |
+| Manage services; verify, approve, reject, delete, mark paid | ✓ | ✓ | | |
 | Users, branding, email, alerts, activity log | ✓ | | | |
 
 ## Before other people use it

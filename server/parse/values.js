@@ -114,6 +114,7 @@ export function findPeriod(text, order) {
   return null;
 }
 
+const DOLLARS = new Set('USD AUD CAD SGD NZD HKD TWD MXN ARS CLP COP DOP UYU BRL BBD BMD BND BSD BZD FJD GYD JMD KYD LRD NAD SBD SRD TTD XCD'.split(' '));
 export function findCurrency(text, base = 'USD') {
   const count = {};
   for (const c of text.match(new RegExp(`\\b(${CODES})\\b`, 'g')) ?? []) count[c] = (count[c] ?? 0) + 1;
@@ -125,6 +126,6 @@ export function findCurrency(text, base = 'USD') {
   if (/\bA\$/.test(text)) return 'AUD';
   if (/\bC\$|\bCA\$/.test(text)) return 'CAD';
   if (/\bS\$/.test(text)) return 'SGD';
-  if (/\$/.test(text)) return ['USD', 'AUD', 'CAD', 'SGD', 'NZD', 'HKD'].includes(base) ? base : 'USD';
+  if (/\$/.test(text)) return DOLLARS.has(base) ? base : 'USD';
   return null;
 }

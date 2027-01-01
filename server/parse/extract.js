@@ -181,7 +181,9 @@ export function extractInvoice({ rows, positional, ocr }, { services = [], dateO
     if (score > bestScore) { bestScore = score; service_id = s.id; }
   }
 
-  const f = { service_id, invoice_number, invoice_date, due_date, period_start: period?.[0] ?? null, period_end: period?.[1] ?? null, currency: findCurrency(text, baseCurrency), subtotal, tax, total };
+  // A bare "$" means the dollar of the service's country, when one is set.
+  const local = services.find(s => s.id === service_id && s.country)?.currency;
+  const f = { service_id, invoice_number, invoice_date, due_date, period_start: period?.[0] ?? null, period_end: period?.[1] ?? null, currency: findCurrency(text, local ?? baseCurrency), subtotal, tax, total };
   const missing = ['service_id', 'invoice_number', 'invoice_date', 'period_start', 'currency', 'total'].filter(k => f[k] === null);
   if (!lines.length) missing.push('lines');
   return { ...f, lines: lines.slice(0, 2000), missing, ocr };

@@ -1,5 +1,6 @@
 import { h, api, qs, toast, pill, icon, field, input, select, check, form, act, dialog, foot, confirmBox, table, money, compact, qty, day, mon, when } from './ui.js';
 import { spendChart } from './chart.js';
+import { countries, currencyOf } from './countries.js';
 
 export const session = { user: null, branding: null };
 const can = p => session.user.can.includes(p);
@@ -9,10 +10,15 @@ export const reload = () => window.dispatchEvent(new Event('hashchange'));
 
 const CHECK = { verified: ['good', 'Verified'], discrepancy: ['bad', 'Discrepancy'], unverified: ['none', 'Not verified'] };
 const STATUS = { pending: ['warn', 'Needs review'], approved: ['good', 'Approved'], rejected: ['bad', 'Rejected'] };
-const checkPill = k => pill(...CHECK[k]);
+const checkPill = i => [pill(...CHECK[i.check_status]), i.verified_at && h('div.sub', {}, 'By hand')];
 const statusPill = i => i.paid_on ? pill('good', 'Paid') : pill(...STATUS[i.status]);
 const head = (title, sub, ...actions) => h('div.head', {}, h('div', {}, h('h1', {}, title), sub && h('p.muted', {}, sub)), h('div.row', {}, actions));
 const panel = (title, body, extra) => h('section.panel', {}, title && h('header', {}, h('h2', {}, title), extra), body);
+/** A country list that fills in the currency field beside it. */
+const currencyFields = (country, name, label, value, hint, countryHint = 'Fills in the currency.') => {
+  const cur = input(name, value, { maxlength: 3 });
+  return [field('Country', select('country', [['', 'Choose a country'], ...countries], country, { onchange: e => { cur.value = currencyOf[e.target.value] ?? cur.value; } }), countryHint), field(label, cur, hint)];
+};
 const serviceOptions = (list, first) => [['', first], ...list.map(x => [x.id, x.active ? x.name : `${x.name} (turned off)`])];
 
 // ---------- Dashboard
@@ -78,7 +84,7 @@ function serviceForm(x = { currency: 'USD', active: true, keywords: [] }) {
   },
   field('Name', input('name', x.name, { required: true, placeholder: 'e.g. Google Workspace' })), field('Vendor', input('vendor', x.vendor)),
   field('Category', input('category', x.category, { placeholder: 'e.g. Cloud, Software licences' })), field('Account or subscription ID', input('account_ref', x.account_ref)),
-  field('Owner', input('owner', x.owner, { placeholder: 'Person or team' })), field('Currency', input('currency', x.currency, { maxlength: 3 })),
+  field('Owner', input('owner', x.owner, { placeholder: 'Person or team' })), currencyFields(x.country, 'currency', 'Currency', x.currency, 'Used for its budget, and when an invoice only shows “$”.'),
   field('Monthly budget, before tax', input('monthly_budget', x.monthly_budget, { inputmode: 'decimal' })), field('Next renewal', input('renewal_date', x.renewal_date, { type: 'date' })),
   h('div.wide', {}, field('Words that identify its invoices', input('keywords', x.keywords.join(', ')), 'Separate with commas. An imported invoice containing these is matched to this service.')),
   h('div.wide', {}, field('Notes', h('textarea', { name: 'notes', value: x.notes ?? '' }))),
@@ -161,7 +167,7 @@ function uploader() {
   const file = h('input', { type: 'file', multiple: true, hidden: true, accept: '.pdf,.docx,.doc,.xlsx,.xls,.csv', onchange: () => { add([...file.files]); file.value = ''; } });
   const paint = () => results.replaceChildren(panel('Import results', table([
     ['File', r => r.id ? h('a', { href: `#/invoices/${r.id}` }, r.name) : r.name], ['Service', r => r.service ?? '–'], ['Total', r => money(r.total, r.currency), 'n'],
-    ['Result', r => r.state === 'error' ? h('span.bad', {}, r.error) : r.state !== 'done' ? h('span.muted', {}, r.state === 'busy' ? 'Reading…' : 'Waiting') : [checkPill(r.check_status), r.missing.length > 0 && h('div.sub', {}, `Not found: ${r.missing.map(m => MISSING[m]).join(', ')}`)]],
+    ['Result', r => r.state === 'error' ? h('span.bad', {}, r.error) : r.state !== 'done' ? h('span.muted', {}, r.state === 'busy' ? 'Reading…' : 'Waiting') : [checkPill(r), r.missing.length > 0 && h('div.sub', {}, `Not found: ${r.missing.map(m => MISSING[m]).join(', ')}`)]],
   ], rows), !rows.some(r => ['busy', 'wait'].includes(r.state)) && h('button.link', { onclick: reload }, 'Done')));
   let busy = false;
   async function add(files) {
@@ -204,30 +210,62 @@ function picker(rows, { all: allLabel, name, locked = () => null, onchange }) {
 }
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
+const VERIFY_TEXT = 'Do this when you have checked the invoice yourself. Your name and the date are recorded. If the invoice is edited later, it has to be verified again.';
+const seen = list => list.map(r => ({ id: r.id, revision: r.revision }));
+const canVerify = r => r.status !== 'rejected' && r.check_status !== 'verified';
+const canDelete = r => can('approve') && (r.status !== 'approved' || can('admin'));
+const summary = list => h('div.pick-list.wide', {}, table([['Invoice', r => [h('div', {}, r.invoice_number ?? r.filename), r.problems && h('div.sub', {}, r.problems)]], ['Total', r => money(r.total, r.currency ?? undefined), 'n'], ['Check', checkPill], ['Status', statusPill]], list));
+const noteField = (list, why) => {
+  const bad = list.filter(r => r.check_status === 'discrepancy').length;
+  return h('div.wide', {}, field(bad ? `${why} (${bad} of ${list.length})` : 'Note (optional)', h('textarea', { name: 'note' }), list.length > 1 && 'Saved with every invoice in this list.'));
+};
+/** Confirms an action on one or more invoices; done runs afterwards. */
+const invoicesBox = (verb, past, list, send, done, danger, ...body) => {
+  const what = `${verb} ${plural(list.length, 'invoice')}`;
+  dialog(`${what}?`, close => form({ class: 'grid' }, async f => { await send(f); close(); toast(`${plural(list.length, 'invoice')} ${past}`); done(); }, body, foot(close, what, danger)));
+};
+const verifyBox = (list, done) => invoicesBox('Verify', 'verified', list, f => api('POST', '/invoices/verify', { items: seen(list), verified: true, note: f.note }), done, false,
+  h('p.wide', {}, VERIFY_TEXT), summary(list), noteField(list, 'Why are they correct despite the discrepancies?'));
+const approveBox = (list, done) => invoicesBox('Approve', 'approved', list, f => api('POST', '/invoices/approve', { items: seen(list), note: f.note }), done, false,
+  summary(list), noteField(list, 'Why approve despite the discrepancies?'));
+const deleteBox = (list, done) => invoicesBox('Delete', 'deleted', list, () => api('POST', '/invoices/delete', { items: seen(list) }), done, true,
+  h('p.wide', {}, 'The files, their line items and any usage saved from them are removed. This cannot be undone.'), summary(list));
+
 function invoicesPanel(rows, list, empty) {
   const on = can('invoices') && rows.length > 0;
   const status = h('span.muted', { 'aria-live': 'polite' });
+  const approver = can('approve');
+  const byId = new Map(rows.map(r => [r.id, r]));
+  const chosen = test => [...pick.picked].map(id => byId.get(id)).filter(test);
+  const pending = () => chosen(r => r.status === 'pending');
   const choice = select('assign', [['', 'Choose a service'], ...serviceOptions(list, '').slice(1), ['none', 'Not set']], '', { 'aria-label': 'Service to assign', onchange: () => update() });
   const update = () => {
     const n = pick.picked.size;
-    status.textContent = n ? `${plural(n, 'invoice')} selected` : 'Tick invoices to assign a service';
-    choice.disabled = !n;
-    assign.disabled = !n || !choice.value;
+    const p = pending().length, u = chosen(canVerify).length, d = chosen(canDelete).length;
+    status.textContent = n ? `${plural(n, 'invoice')} selected` : approver ? 'Tick invoices to verify, approve or delete them' : 'Tick invoices to assign a service';
+    choice.disabled = !p;
+    assign.disabled = !p || !choice.value;
+    verify.disabled = !u; verify.textContent = u ? `Verify ${u}` : 'Verify';
+    remove.disabled = !d; remove.textContent = d ? `Delete ${d}` : 'Delete';
+    approve.disabled = !p; approve.textContent = p ? `Approve ${p}` : 'Approve';
   };
-  const assign = h('button.primary', { onclick: act(async () => {
-    const r = await api('POST', '/invoices/service', { ids: [...pick.picked], service_id: choice.value === 'none' ? null : Number(choice.value) });
+  const verify = h('button', { title: 'For invoices that are not verified or have a discrepancy', onclick: () => verifyBox(chosen(canVerify), reload) }, 'Verify');
+  const approve = h('button.primary', { onclick: () => approveBox(pending(), reload) }, 'Approve');
+  const remove = h('button.danger', { title: can('admin') ? null : 'Only an Admin can delete approved invoices', onclick: () => deleteBox(chosen(canDelete), reload) }, 'Delete');
+  const assign = h('button', { title: 'For invoices that need review. Reopen approved ones first.', onclick: act(async () => {
+    const r = await api('POST', '/invoices/service', { ids: pending().map(r => r.id), service_id: choice.value === 'none' ? null : Number(choice.value) });
     toast(choice.value === 'none' ? `Service cleared on ${plural(r.updated, 'invoice')}` : `${plural(r.updated, 'invoice')} assigned to ${choice.selectedOptions[0].text}`);
     reload();
   }) }, 'Assign service');
-  const pick = picker(rows, { all: 'Select all invoices that need review', name: r => `Select ${r.invoice_number ?? r.filename}`, onchange: update,
-    locked: r => r.status === 'pending' ? null : `${STATUS[r.status][1]} invoices can’t be changed. Open it and choose Reopen first.` });
+  const pick = picker(rows, { all: 'Select all invoices', name: r => `Select ${r.invoice_number ?? r.filename}`, onchange: update,
+    locked: r => approver || r.status === 'pending' ? null : `${STATUS[r.status][1]} invoices can’t be changed. Open it and choose Reopen first.` });
   update();
   const body = table([
     ...(on ? [pick.column] : []),
     ['Invoice', r => [h('a', { href: `#/invoices/${r.id}` }, r.invoice_number ?? r.filename), r.invoice_number && h('div.sub', {}, r.filename)]], ['Service', r => r.service ?? h('span.muted', {}, 'Not set')],
-    ['Month', r => mon(r.month), 'nowrap'], ['Due', r => day(r.due_date), 'nowrap'], ['Total', r => money(r.total, r.currency ?? undefined), 'n'], ['Check', r => checkPill(r.check_status)], ['Status', statusPill],
+    ['Month', r => mon(r.month), 'nowrap'], ['Due', r => day(r.due_date), 'nowrap'], ['Total', r => money(r.total, r.currency ?? undefined), 'n'], ['Check', checkPill], ['Status', statusPill],
   ], rows, { empty });
-  return h('section.panel', {}, on && h('header', {}, status, h('div.row', {}, choice, assign)), body);
+  return h('section.panel', {}, on && h('header', {}, status, h('div.row', {}, choice, assign, approver && [remove, verify, approve])), body);
 }
 export async function invoices(_a, query) {
   const [list, rows] = await Promise.all([api('GET', '/services'), api('GET', '/invoices' + qs(query))]);
@@ -248,6 +286,8 @@ export async function invoice([id], query) {
   const post = (path, body, msg) => async () => { await api('POST', `/invoices/${id}${path}`, body); toast(msg); reload(); };
   const decide = decision => dialog(decision === 'approved' ? 'Approve invoice' : 'Reject invoice', close => form({ class: 'grid' }, async f => { await post('/decision', { decision, note: f.note, revision: i.revision }, decision === 'approved' ? 'Invoice approved' : 'Invoice rejected')(); close(); },
     h('div.wide', {}, field(decision === 'approved' && i.check_status !== 'discrepancy' ? 'Note (optional)' : decision === 'approved' ? 'Why approve despite the discrepancies?' : 'Why is it rejected?', h('textarea', { name: 'note' }))), foot(close, decision === 'approved' ? 'Approve invoice' : 'Reject invoice', decision !== 'approved')));
+  const self = [{ ...i, problems: (v.checks ?? []).filter(c => c.status === 'fail').map(c => c.detail).join(' ') }];
+  const unverify = async () => { await api('POST', '/invoices/verify', { items: seen(self), verified: false }); toast('Verification removed'); reload(); };
   const pay = () => dialog('Mark as paid', close => form({ class: 'grid' }, async f => { if (!f.paid_on) throw new Error('Enter the payment date.'); await post('/paid', f, 'Invoice marked paid')(); close(); }, field('Paid on', input('paid_on', today(), { type: 'date' })), foot(close, 'Mark as paid')));
 
   if (query.edit && open && can('invoices')) return editInvoice(i, list);
@@ -257,6 +297,7 @@ export async function invoice([id], query) {
     head(i.invoice_number ? `Invoice ${i.invoice_number}` : i.filename, i.service ?? 'No service set', statusPill(i),
       h('a.btn', { href: `/api/invoices/${id}/file`, download: '' }, 'Download file'),
       open && can('invoices') && h('button', { onclick: () => go(`/invoices/${id}?edit=1`) }, 'Edit details'),
+      can('approve') && canVerify(i) && h('button', { onclick: () => verifyBox(self, reload) }, 'Verify'),
       open && can('approve') && h('button.danger', { onclick: () => decide('rejected') }, 'Reject'),
       open && can('approve') && h('button.primary', { onclick: () => decide('approved') }, 'Approve'),
       !open && can('approve') && h('button', { onclick: act(post('/decision', { decision: 'pending', note: '' }, 'Invoice reopened')) }, 'Reopen'),
@@ -265,6 +306,7 @@ export async function invoice([id], query) {
       i.extraction.ocr && h('div', {}, 'This is a scanned document. Compare the amounts with the original, as text recognition can misread digits.'),
       missing.length > 0 && h('div', {}, `Not found in the file: ${missing.map(m => MISSING[m]).join(', ')}. Use Edit details to fill in what is missing.`)),
     i.reviewed_at && h('p.muted', {}, `${STATUS[i.status][1]} by ${i.reviewed_by ?? 'a former user'} on ${when(i.reviewed_at)}${i.review_note ? `: ${i.review_note}` : '.'}${i.paid_on ? ` Paid on ${day(i.paid_on)}.` : ''}`),
+    i.verified_at && h('p.muted', {}, `Verified by hand by ${i.verified_by ?? 'a former user'} on ${when(i.verified_at)}${i.verified_note ? `: ${i.verified_note}` : '.'} `, can('approve') && i.status !== 'rejected' && h('button.link', { onclick: act(unverify) }, 'Remove verification')),
     h('div.cols', {},
       h('div.stack', {},
         panel('Details', h('div.pad.grid', {}, fact('Invoice date', day(i.invoice_date)), fact('Due', day(i.due_date)), fact('Billing period', i.period_start ? `${day(i.period_start)} to ${day(i.period_end)}` : '–'), fact('Before tax', money(i.net, cur)), fact('Tax', money(i.tax, cur)), fact('Total', h('b', {}, money(i.total, cur))), fact('Imported', `${when(i.created_at)}${i.uploaded_by ? ` by ${i.uploaded_by}` : ''}`))),
@@ -274,8 +316,8 @@ export async function invoice([id], query) {
         ], v.comparison, { rowClass: r => ['mismatch', 'not_recorded'].includes(r.result) ? 'flag' : '' })),
         linesPanel(i, open && can('invoices'),
           can('usage') && i.lines.length > 0 && !i.usage_saved && h('button.link.small', { onclick: () => confirmBox('Save these lines as usage?', 'Use this when the service has no usage report of its own. These records show on the Usage page, but are not used to verify invoices.', 'Save as usage', async () => { const r = await api('POST', `/invoices/${id}/usage`); toast(`${r.saved} saved${r.skipped ? `, ${r.skipped} already recorded` : ''}`); reload(); }) }, 'Save as usage'))),
-      panel('Checks', h('ul.checks', {}, (v.checks ?? []).map(c => { const k = { pass: 'good', fail: 'bad', warn: 'warn', skip: 'none' }[c.status]; return h('li', {}, h(k === 'none' ? 'span.muted' : `span.${k}`, { title: { pass: 'Passed', fail: 'Failed', warn: 'Warning', skip: 'Not checked' }[c.status] }, icon(k)), h('div', {}, h('b', {}, c.label), h('span.muted', {}, c.detail))); })), checkPill(i.check_status))),
-    can('approve') && i.status !== 'approved' && h('div', {}, h('button.link.danger', { onclick: () => confirmBox('Delete this invoice?', 'The file and everything read from it are removed. This cannot be undone.', 'Delete invoice', async () => { await api('DELETE', `/invoices/${id}`); toast('Invoice deleted'); go('/invoices'); }) }, 'Delete invoice')),
+      panel('Checks', h('ul.checks', {}, (v.checks ?? []).map(c => { const k = { pass: 'good', fail: 'bad', warn: 'warn', skip: 'none' }[c.status]; return h('li', {}, h(k === 'none' ? 'span.muted' : `span.${k}`, { title: { pass: 'Passed', fail: 'Failed', warn: 'Warning', skip: 'Not checked' }[c.status] }, icon(k)), h('div', {}, h('b', {}, c.label), h('span.muted', {}, c.detail))); })), h('div', {}, checkPill(i)))),
+    canDelete(i) && h('div', {}, h('button.link.danger', { onclick: () => deleteBox(self, () => go('/invoices')) }, 'Delete invoice')),
   ];
 }
 function linesPanel(i, selectable, extra) {
@@ -307,7 +349,7 @@ function editInvoice(i, list) {
     },
     panel('Details', h('div.pad.grid', {},
       field('Service', select('service_id', serviceOptions(list, 'Not set'), i.service_id)), field('Invoice number', input('invoice_number', i.invoice_number)), field('Invoice date', input('invoice_date', i.invoice_date, { type: 'date' })), field('Due date', input('due_date', i.due_date, { type: 'date' })),
-      field('Period from', input('period_start', i.period_start, { type: 'date' })), field('Period to', input('period_end', i.period_end, { type: 'date' })), field('Currency', input('currency', i.currency, { maxlength: 3 })),
+      field('Period from', input('period_start', i.period_start, { type: 'date' })), field('Period to', input('period_end', i.period_end, { type: 'date' })), currencyFields('', 'currency', 'Currency', i.currency, 'Amounts are not converted.', 'Optional. Fills in the currency.'),
       field('Subtotal, before tax', input('subtotal', i.subtotal, { inputmode: 'decimal' })), field('Tax', input('tax', i.tax, { inputmode: 'decimal' })), field('Total', input('total', i.total, { inputmode: 'decimal' })))),
     panel('Line items', h('div.pad', {}, h('div.scroll', {}, h('table.edit-lines', {}, h('thead', {}, h('tr', {}, ['Description', 'Quantity', 'Unit', 'Unit price', 'Amount', ''].map(t => h('th', {}, t)))), body)), h('p', {}, h('button.link', { type: 'button', onclick: () => addLine().querySelector('input').focus() }, 'Add line')))),
     h('div.foot', {}, h('button', { type: 'button', onclick: () => go(back) }, 'Cancel'), h('button.primary', {}, 'Save invoice')))];
@@ -351,7 +393,7 @@ export async function settings(_a, query) {
       field('From name', input('fromName', m.fromName)), field('From address', input('fromEmail', m.fromEmail, { type: 'email' })), m.hasPassword && h('div.wide', {}, check('clearPassword', 'Remove the saved password', false)), h('div.foot.wide', {}, h('button.primary', {}, 'Save email settings')))),
       m.host && panel('Send a test email', form({ class: 'pad grid' }, async v => { await api('POST', '/settings/smtp/test', v); toast('Test email sent'); }, field('To', input('to', '', { type: 'email' })), h('div.foot.wide', {}, h('button', {}, 'Send test email'))))],
     general: () => [form({ class: 'stack' }, async v => { await api('PUT', '/settings/general', { ...v, recipients: v.recipients.split(',').map(x => x.trim()).filter(Boolean) }); toast('Settings saved'); },
-      panel('Reading and checking invoices', h('div.pad.grid', {}, field('Main currency', input('baseCurrency', g.baseCurrency, { maxlength: 3 }), 'Assumed when an invoice only shows “$”.'), field('Dates like 03/04/2026', select('dateOrder', [['DMY', 'Day first: 3 April'], ['MDY', 'Month first: March 4']], g.dateOrder)), field('Allowed difference, %', input('tolerancePct', g.tolerancePct, { inputmode: 'decimal' }), 'Billed and recorded usage within this range counts as a match.'))),
+      panel('Reading and checking invoices', h('div.pad.grid', {}, currencyFields(g.country, 'baseCurrency', 'Main currency', g.baseCurrency, 'Assumed when an invoice only shows “$”, unless its service has a country.'), field('Dates like 03/04/2026', select('dateOrder', [['DMY', 'Day first: 3 April'], ['MDY', 'Month first: March 4']], g.dateOrder)), field('Allowed difference, %', input('tolerancePct', g.tolerancePct, { inputmode: 'decimal' }), 'Billed and recorded usage within this range counts as a match.'))),
       panel('Email alerts', h('div.pad.grid', {}, h('div.wide', {}, field('Send alerts to', input('recipients', g.recipients.join(', ')), m.host ? 'Separate addresses with commas.' : 'Separate addresses with commas. Alerts start once email is set up.')), h('div.wide.stack', { style: { gap: '10px' } }, check('notifyDiscrepancy', 'An imported invoice has a discrepancy', g.notifyDiscrepancy), check('notifyBudget', 'A service goes over its monthly budget', g.notifyBudget), check('notifyRenewal', 'A service is about to renew', g.notifyRenewal)), field('Days before a renewal', input('renewalDays', g.renewalDays, { inputmode: 'numeric' })))),
       h('div.foot', {}, h('button.primary', {}, 'Save settings')))],
   };

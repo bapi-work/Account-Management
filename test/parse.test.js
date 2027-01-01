@@ -115,3 +115,11 @@ test('a very large comparison finishes quickly', () => {
   compareUsage(lines, usage, 1);
   assert.ok(performance.now() - start < 3000);
 });
+
+test('a bare $ follows the country of the matched service', async () => {
+  const file = Buffer.from('Acme Hosting\nInvoice number,A-1\nInvoice date,2026-11-05\n\nDescription,Amount\nHosting,$10.00\n\nTotal,$10.00\n');
+  const read = async s => extractInvoice(await readFile(file, 'csv'), { services: [{ id: 1, name: 'Acme Hosting', keywords: [], ...s }], baseCurrency: 'CAD' }).currency;
+  assert.equal(await read({ country: 'AU', currency: 'AUD' }), 'AUD');
+  assert.equal(await read({ country: 'IN', currency: 'INR' }), 'USD');
+  assert.equal(await read({ country: null, currency: 'USD' }), 'CAD');
+});
